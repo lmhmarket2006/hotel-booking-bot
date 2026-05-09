@@ -39,6 +39,12 @@ logger = logging.getLogger(__name__)
 # ============ إعدادات البوت ============
 BOT_TOKEN = "8153121205:AAFx5a-ISgTcjfQSRa2fsnmBqNWIvir6r_c"
 
+# ============ أرقام المستخدمين المسموح لهم (للمدير فقط) ============
+# أضف رقمك هنا - ابحث عن رقمك من @userinfobot
+ADMIN_IDS = [
+    123456789,  # غيّر هذا برقمك
+]
+
 # ============ حالات المحادثة ============
 (
     SELECT_ROOM,
@@ -482,7 +488,14 @@ async def cancel_booking_command(update: Update, context: ContextTypes.DEFAULT_T
 
 # ============ تقرير الحجوزات ============
 async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """تقرير الحجوزات (للإدارة)"""
+    """تقرير الحجوزات (للمدير فقط)"""
+    user_id = update.effective_user.id
+
+    # التحقق من صلاحية المدير
+    if user_id not in ADMIN_IDS:
+        await update.message.reply_text("⛔ عذراً! هذا الأمر للمالك فقط.")
+        return
+
     report = get_bookings_report()
     await update.message.reply_text(report, parse_mode="Markdown")
 
