@@ -36,7 +36,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # ============ إعدادات البوت ============
-BOT_TOKEN = "8767595146:AAF4-nOlilt3KljR1HJMIbld573q8dZy91o"
+BOT_TOKEN = "8153121205:AAFx5a-ISgTcjfQSRa2fsnmBqNWIvir6r_c"
 
 # ============ حالات المحادثة ============
 (
