@@ -1,12 +1,11 @@
 """
 بوت إدارة الفندق
-الإصدار: 1.0
+الإصدار: 2.0 - محسن
 """
 
 import logging
-import asyncio
 from datetime import datetime, timedelta
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -21,12 +20,11 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from data.rooms import ROOM_TYPES, HOTEL_INFO, get_available_rooms, get_room_by_id, calculate_price, format_room_info, EXTRA_SERVICES
+from data.rooms import ROOM_TYPES, HOTEL_INFO, get_room_by_id, calculate_price, EXTRA_SERVICES
 from data.booking import (
     create_booking, get_booking, cancel_booking, confirm_booking,
-    format_confirmation_message, format_booking_form,
-    format_breakfast_message, format_arrival_message,
-    get_bookings_report, BOOKING_STATUS
+    format_confirmation_message,
+    get_bookings_report
 )
 
 # ============ إعداد التسجيل ============
@@ -40,183 +38,186 @@ logger = logging.getLogger(__name__)
 BOT_TOKEN = "8153121205:AAFx5a-ISgTcjfQSRa2fsnmBqNWIvir6r_c"
 
 # ============ أرقام المستخدمين المسموح لهم (للمدير فقط) ============
-# أضف رقمك هنا - ابحث عن رقمك من @userinfobot
-ADMIN_IDS = [
-    123456789,  # غيّر هذا برقمك
-]
+ADMIN_IDS = []
 
 # ============ حالات المحادثة ============
 (
     SELECT_ROOM,
-    GUEST_NAME,
-    GUEST_PHONE,
-    GUEST_EMAIL,
-    CHECKIN_DATE,
-    CHECKOUT_DATE,
-    GUESTS_COUNT,
-    EXTRA_SERVICES_SELECT,
-    CONFIRM_BOOKING
-) = range(9)
+    SELECT_CHECKIN,
+    SELECT_CHECKOUT,
+    GUEST_INFO,
+    EXTRA_SERVICES,
+    CONFIRM
+) = range(6)
 
-# ============ أزرار أنواع الغرف ============
-def get_room_buttons():
-    """إنشاء أزرار أنواع الغرف"""
+# ============ إنشاء أزرار التواريخ ============
+def get_date_buttons(start_date, days=14):
+    """إنشاء أزرار للتواريخ (التقويم)"""
     keyboard = []
     row = []
 
-    for i, (room_id, room_data) in enumerate(ROOM_TYPES.items()):
-        count = room_data["count"]
-        price = room_data["base_price"]
-        label = f"{room_data['name']}\n💰 {price:,} ج.م | {count} غرف"
-        row.append(InlineKeyboardButton(label, callback_data=f"room_{room_id}"))
+    for i in range(days):
+        date = start_date + timedelta(days=i)
+        day_name = ["الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"][date.weekday()]
+        label = f"{date.day}/{date.month}"
+        row.append(InlineKeyboardButton(label, callback_data=f"date_{date.strftime('%Y-%m-%d')}"))
 
-        if len(row) == 2:
+        if len(row) == 4:
             keyboard.append(row)
             row = []
 
     if row:
         keyboard.append(row)
 
+    return keyboard
+
+def get_room_buttons():
+    """إنشاء أزرار أنواع الغرف - كل غرفة في سطر"""
+    keyboard = []
+
+    for room_id, room_data in ROOM_TYPES.items():
+        price = room_data["base_price"]
+        count = room_data["count"]
+        label = f"🏠 {room_data['name']} - {price:,} ج.م ({count} غرف)"
+        keyboard.append([InlineKeyboardButton(label, callback_data=f"room_{room_id}")])
+
     keyboard.append([InlineKeyboardButton("❌ إلغاء", callback_data="cancel")])
+    return InlineKeyboardMarkup(keyboard)
+
+def get_services_buttons():
+    """أزرار الخدمات الإضافية"""
+    keyboard = []
+
+    for service_id, service in EXTRA_SERVICES.items():
+        label = f"✅ {service['name']} +{service['price']} ج.م"
+        keyboard.append([InlineKeyboardButton(label, callback_data=f"service_{service_id}")])
+
+    keyboard.append([InlineKeyboardButton("➡️ التالي", callback_data="next")])
     return InlineKeyboardMarkup(keyboard)
 
 # ============ أوامر البوت ============
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """أمر البداية /start"""
-    welcome = f"""
-🏨 *مرحباً بك في {HOTEL_INFO['name']}!*
-
-يسعدنا خدمتك! كيف يمكنني مساعدتك؟
+    welcome = f"""🏨 *مرحباً بك في {HOTEL_INFO['name']}!*
 
 ━━━━━━━━━━━━━━━━━━━━━━
 
-🛏️ *للحجز:*
-   اضغط على /book للبدء
+🛏️ *للحجز:* اضغط على /book
 
-🔍 *لمعرفة الغرف:*
-   اضغط على /rooms
+🔍 *لمعرفة الغرف:* اضغط على /rooms
 
-📋 *لمتابعة حجزك:*
-   اضغط على /mybooking
-
-📊 *تقارير (للإدارة):*
-   اضغط على /report
-
-ℹ️ *معلومات الفندق:*
-   اضغط على /info
+ℹ️ *معلومات الفندق:* اضغط على /info
 
 ━━━━━━━━━━━━━━━━━━━━━━
 
-📞 للتواصل المباشر:
-   📱 {HOTEL_INFO['phone']}
-   💬 واتساب: {HOTEL_INFO['whatsapp']}
+📞 للتواصل:
+📱 {HOTEL_INFO['phone']}
+💬 واتساب: wa.me/{HOTEL_INFO['whatsapp']}
 """
-
     await update.message.reply_text(welcome, parse_mode="Markdown")
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """أمر المساعدة"""
-    help_text = """
-📖 *الأوامر المتاحة:*
+    help_text = """📖 *الأوامر:*
 
-🛏️ /book - حجز غرفة جديدة
-🔍 /rooms - عرض أنواع الغرف
-📋 /mybooking - متابعة الحجز
-📊 /report - تقارير الحجوزات
+🛏️ /book - حجز جديد
+🔍 /rooms - أنواع الغرف
 ℹ️ /info - معلومات الفندق
-🍳 /breakfast - خدمة الإفطار
-🏨 /arrival - معلومات الوصول
-
-❓ للمزيد من المساعدة تواصل معنا
+🍳 /breakfast - الإفطار
+🏨 /arrival - الوصول
 """
     await update.message.reply_text(help_text, parse_mode="Markdown")
 
 async def rooms_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """عرض أنواع الغرف"""
-    rooms_list = "*🛏️ أنواع الغرف المتاحة:*\n\n"
+    rooms_list = "*🛏️ الغرف المتاحة:*\n\n"
 
     for room_id, room_data in ROOM_TYPES.items():
-        rooms_list += f"""
-🏠 *{room_data['name']}*
-   📐 المساحة: {room_data['size']}
-   🛏️ السرير: {room_data['bed_type']}
-   👥 حتى: {room_data['max_guests']} أشخاص
-   💰 {room_data['base_price']:,} ج.م / الليلة
-   📦 المتاح: {room_data['count']} غرف
+        rooms_list += f"""🏠 *{room_data['name']}*
+📐 {room_data['size']} | 🛏️ {room_data['bed_type']}
+👥 حتى {room_data['max_guests']} أشخاص
+💰 {room_data['base_price']:,} ج.م/الليلة
+📦 المتاح: {room_data['count']} غرف
 
 """
 
-    keyboard = [
-        [InlineKeyboardButton("🛏️ احجز الآن", callback_data="start_booking")],
-        [InlineKeyboardButton("📋 تفاصيل أكثر", callback_data="show_details")]
-    ]
-    await update.message.reply_text(rooms_list, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(keyboard))
+    keyboard = [[InlineKeyboardButton("🛏️ احجز الآن", callback_data="start_booking")]]
+    await update.message.reply_text(rooms_list, parse_mode="Markdown",
+                                   reply_markup=InlineKeyboardMarkup(keyboard))
 
 async def book_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """بدء عملية الحجز"""
-    await update.message.reply_text(
-        "🛏️ *اختر نوع الغرفة:*\n\nاضغط على نوع الغرفة للبدء",
-        parse_mode="Markdown",
-        reply_markup=get_room_buttons()
-    )
+    context.user_data.clear()
+
+    text = "*🛏️ اختر نوع الغرفة:*\n\n"
+    text += "━━━━━━━━━━━━━━━━━━━━━━\n"
+    for room_id, room_data in ROOM_TYPES.items():
+        text += f"🏠 {room_data['name']}\n"
+        text += f"   💰 {room_data['base_price']:,} ج.م | 📦 {room_data['count']} غرف\n\n"
+    text += "━━━━━━━━━━━━━━━━━━━━━━\n"
+    text += "اضغط على نوع الغرفة للبدء 👇"
+
+    await update.message.reply_text(text, parse_mode="Markdown",
+                                   reply_markup=get_room_buttons())
     return SELECT_ROOM
 
 async def info_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """معلومات الفندق"""
-    info_text = f"""
-🏨 *{HOTEL_INFO['name']}*
+    info_text = f"""🏨 *{HOTEL_INFO['name']}*
 
-📍 *العنوان:*
-{HOTEL_INFO['address']}
+📍 {HOTEL_INFO['address']}
 
-📞 *التواصل:*
-   هاتف: {HOTEL_INFO['phone']}
-   واتساب: {HOTEL_INFO['whatsapp']}
-   بريد: {HOTEL_INFO['email']}
+📞 {HOTEL_INFO['phone']}
+💬 wa.me/{HOTEL_INFO['whatsapp']}
 
-⏰ *أوقات العمل:*
-   🏢 الاستقبال: 24 ساعة
-   🍳 المطعم: 7 صباحاً - 11 مساءً
-   🧹 housekeeping: 8 صباحاً - 8 مساءً
-
-🅿️ *المرافق:*
-   ✅ موقف سيارات مجاني
-   ✅ واي فاي مجاني
-   ✅ مطعم
-   ✅ خدمة غرف
-   ✅ صراف آلي
+⏰ الاستقبال: 24 ساعة
+🅿️ موقف + واي فاي مجاني
 """
     await update.message.reply_text(info_text, parse_mode="Markdown")
 
 async def breakfast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """خدمة الإفطار"""
     await update.message.reply_text(
-        format_breakfast_message(),
+        "🍳 *خدمة الإفطار*\n\n⏰ 7:00 - 10:00 صباحاً\n📍 المطعم (الطابق الأرضي)\n\n🆓 مشمول:\n• Buffet مفتوح\n• مشروبات ساخنة وباردة\n• فواكه طازجة",
         parse_mode="Markdown"
     )
 
 async def arrival_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """معلومات الوصول"""
     await update.message.reply_text(
-        format_arrival_message(),
+        f"""🏨 *معلومات الوصول*
+
+📍 {HOTEL_INFO['address']}
+
+🔑 عند الوصول:
+1️⃣ توجه للاستقبال
+2️⃣ اعرض رقم الحجز
+3️⃣ استلم المفتاح
+
+🕐 الوصول: 2:00 ظهراً
+🕐 المغادرة: 12:00 ظهراً
+
+💳 الدفع: نقداً أو بطاقة
+""",
         parse_mode="Markdown"
     )
 
-# ============ معالج الحجز (ConversationHandler) ============
+# ============ معالج الحجز ============
 async def select_room(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """اختيار نوع الغرفة"""
     query = update.callback_query
 
     if query.data == "cancel":
-        await query.edit_message_text("❌ تم إلغاء العملية")
+        await query.edit_message_text("❌ تم إلغاء الحجز")
         return ConversationHandler.END
 
     if query.data == "start_booking":
-        await query.edit_message_text(
-            "🛏️ *اختر نوع الغرفة:*\n\nاضغط على نوع الغرفة للبدء",
-            parse_mode="Markdown",
-            reply_markup=get_room_buttons()
-        )
+        text = "*🛏️ اختر نوع الغرفة:*\n\n"
+        for room_id, room_data in ROOM_TYPES.items():
+            text += f"🏠 {room_data['name']}\n"
+            text += f"   💰 {room_data['base_price']:,} ج.م | 📦 {room_data['count']} غرف\n\n"
+        await query.edit_message_text(text, parse_mode="Markdown",
+                                     reply_markup=get_room_buttons())
         return SELECT_ROOM
 
     if query.data.startswith("room_"):
@@ -226,273 +227,309 @@ async def select_room(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if room:
             context.user_data["room_type"] = room_id
             context.user_data["room_name"] = room["name"]
+            context.user_data["room_price"] = room["base_price"]
 
-            # عرض تفاصيل الغرفة
-            details = format_room_info(room_id)
+            # عرض تفاصيل + اختيار التاريخ
+            today = datetime.now()
+            text = f"""🏨 *{room['name']}*
 
-            # طلب اسم النزيل
-            details += "\n\n━━━━━━━━━━━━━━━━━━━━━━\n\n"
-            details += "📝 *أدخل اسم النزيل الكامل:*"
+📐 المساحة: {room['size']}
+🛏️ السرير: {room['bed_type']}
+👥 حتى {room['max_guests']} أشخاص
+💰 {room['base_price']:,} ج.م / الليلة
 
-            await query.edit_message_text(details, parse_mode="Markdown")
-            return GUEST_NAME
+━━━━━━━━━━━━━━━━━━━━━━
 
-    await query.edit_message_text("⚠️ حدث خطأ، حاول مرة أخرى")
-    return ConversationHandler.END
+📅 *اختر تاريخ الوصول:*
+اضغط على التاريخ 👇
+"""
 
-async def guest_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """طلب اسم النزيل"""
-    context.user_data["guest_name"] = update.message.text
+            keyboard = get_date_buttons(today, 14)
+            keyboard.append([InlineKeyboardButton("➡️ التالي", callback_data="next_dates")])
 
-    await update.message.reply_text(
-        "📱 *أدخل رقم الهاتف:*\n\n(للتواصل معك)",
-        parse_mode="Markdown"
-    )
-    return GUEST_PHONE
+            await query.edit_message_text(text, parse_mode="Markdown",
+                                         reply_markup=InlineKeyboardMarkup(keyboard))
+            return SELECT_CHECKIN
 
-async def guest_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """طلب رقم الهاتف"""
-    context.user_data["guest_phone"] = update.message.text
+    return SELECT_ROOM
 
-    await update.message.reply_text(
-        "📧 *أدخل البريد الإلكتروني:*\n\n(اختياري - للبيانات)",
-        parse_mode="Markdown"
-    )
-    return GUEST_EMAIL
+async def select_checkin(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """اختيار تاريخ الوصول"""
+    query = update.callback_query
 
-async def guest_email(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """طلب البريد الإلكتروني"""
-    context.user_data["guest_email"] = update.message.text if update.message.text else "غير محدد"
+    if query.data == "next_dates" or query.data == "next":
+        # عرض اختيار تاريخ الوصول
+        today = datetime.now()
+        text = "*📅 اختر تاريخ الوصول:*\n\n"
 
-    today = datetime.now().strftime("%Y-%m-%d")
-    next_month = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")
+        keyboard = get_date_buttons(today, 14)
+        keyboard.append([InlineKeyboardButton("➡️ التالي", callback_data="next_dates")])
 
-    await update.message.reply_text(
-        f"📅 *تاريخ الوصول:*\n\nأدخل التاريخ بصيغة YYYY-MM-DD\nمثال: {today}\n(أو اليوم نفسه للحجز الفوري)",
-        parse_mode="Markdown"
-    )
-    return CHECKIN_DATE
+        await query.edit_message_text(text, parse_mode="Markdown",
+                                     reply_markup=InlineKeyboardMarkup(keyboard))
+        return SELECT_CHECKIN
 
-async def checkin_date(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """طلب تاريخ الوصول"""
-    try:
-        checkin = datetime.strptime(update.message.text, "%Y-%m-%d")
-        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    if query.data.startswith("date_"):
+        checkin_date = query.data.replace("date_", "")
+        context.user_data["checkin_date"] = checkin_date
 
-        if checkin < today:
-            await update.message.reply_text("⚠️ لا يمكن الحجز في تاريخ ماضٍ!\nأدخل تاريخاً صحيحاً:")
-            return CHECKIN_DATE
+        # عرض اختيار تاريخ المغادرة
+        checkin = datetime.strptime(checkin_date, "%Y-%m-%d")
+        text = "*📅 اختر تاريخ المغادرة:*\n\n"
 
-        context.user_data["checkin_date"] = update.message.text
+        keyboard = get_date_buttons(checkin + timedelta(days=1), 14)
+        keyboard.append([InlineKeyboardButton("↩️ تغيير الوصول", callback_data="change_checkin")])
 
-        await update.message.reply_text(
-            "📅 *تاريخ المغادرة:*\n\nأدخل التاريخ بصيغة YYYY-MM-DD\nمثال: 2026-05-15",
-            parse_mode="Markdown"
-        )
-        return CHECKOUT_DATE
+        await query.edit_message_text(text, parse_mode="Markdown",
+                                     reply_markup=InlineKeyboardMarkup(keyboard))
+        return SELECT_CHECKOUT
 
-    except ValueError:
-        await update.message.reply_text("⚠️ الصيغة غير صحيحة!\nأدخل التاريخ بصيغة YYYY-MM-DD")
-        return CHECKOUT_DATE
+    if query.data == "change_checkin":
+        today = datetime.now()
+        text = "*📅 اختر تاريخ الوصول:*\n\n"
 
-async def checkout_date(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """طلب تاريخ المغادرة"""
-    try:
-        checkout = datetime.strptime(update.message.text, "%Y-%m-%d")
+        keyboard = get_date_buttons(today, 14)
+
+        await query.edit_message_text(text, parse_mode="Markdown",
+                                     reply_markup=InlineKeyboardMarkup(keyboard))
+        return SELECT_CHECKIN
+
+    return SELECT_CHECKIN
+
+async def select_checkout(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """اختيار تاريخ المغادرة"""
+    query = update.callback_query
+
+    if query.data.startswith("date_"):
+        checkout_date = query.data.replace("date_", "")
+        context.user_data["checkout_date"] = checkout_date
+
+        # حساب عدد الليالي والسعر
         checkin = datetime.strptime(context.user_data["checkin_date"], "%Y-%m-%d")
-
-        if checkout <= checkin:
-            await update.message.reply_text("⚠️ تاريخ المغادرة يجب أن يكون بعد الوصول!\nأدخل تاريخاً صحيحاً:")
-            return CHECKOUT_DATE
-
-        context.user_data["checkout_date"] = update.message.text
+        checkout = datetime.strptime(checkout_date, "%Y-%m-%d")
         nights = (checkout - checkin).days
+        price_per_night = context.user_data["room_price"]
+        total_price = price_per_night * nights
+
         context.user_data["nights"] = nights
+        context.user_data["total_price"] = total_price
 
-        room_id = context.user_data["room_type"]
-        room = get_room_by_id(room_id)
-        total_price = calculate_price(room_id, nights)
+        # عرض معلومات النزيل
+        text = f"""✅ *تم تحديد التواريخ!*
 
-        await update.message.reply_text(
-            f"👥 *عدد الضيوف:*\n\nالحد الأقصى: {room['max_guests']} أشخاص\n\nأدخل عدد الضيوف (أرقام فقط):",
-            parse_mode="Markdown"
-        )
-        return GUESTS_COUNT
-
-    except ValueError:
-        await update.message.reply_text("⚠️ الصيغة غير صحيحة!\nأدخل التاريخ بصيغة YYYY-MM-DD")
-        return CHECKOUT_DATE
-
-async def guests_count(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """طلب عدد الضيوف"""
-    try:
-        guests = int(update.message.text)
-        room_id = context.user_data["room_type"]
-        room = get_room_by_id(room_id)
-
-        if guests > room["max_guests"]:
-            await update.message.reply_text(f"⚠️ الحد الأقصى {room['max_guests']} أشخاص!\nأدخل عدداً صحيحاً:")
-            return GUESTS_COUNT
-
-        context.user_data["guests_count"] = guests
-
-        # عرض ملخص الحجز + اختيار الخدمات الإضافية
-        nights = context.user_data["nights"]
-        total_price = calculate_price(room_id, nights)
-
-        summary = f"""
-📋 *ملخص الحجز:*
-
-🛏️ الغرفة: {context.user_data['room_name']}
-📅 الوصول: {context.user_data['checkin_date']}
-📅 المغادرة: {context.user_data['checkout_date']}
+📅 الوصول: {checkin.strftime('%d/%m/%Y')}
+📅 المغادرة: {checkout.strftime('%d/%m/%Y')}
 🌙 المدة: {nights} ليالي
-👥 الضيوف: {guests} أشخاص
 
-💰 السعر: {total_price:,} ج.م
+━━━━━━━━━━━━━━━━━━━━━━
+
+💰 *السعر الإجمالي:*
+   {nights} × {price_per_night:,} = *{total_price:,} ج.م*
+
+━━━━━━━━━━━━━━━━━━━━━━
+
+👤 *أدخل بيانات النزيل:*
+
+📝 الاسم الكامل:"""
+
+        await query.edit_message_text(text, parse_mode="Markdown")
+        return GUEST_INFO
+
+    if query.data == "change_checkin":
+        today = datetime.now()
+        text = "*📅 اختر تاريخ الوصول:*\n\n"
+
+        keyboard = get_date_buttons(today, 14)
+
+        await query.edit_message_text(text, parse_mode="Markdown",
+                                     reply_markup=InlineKeyboardMarkup(keyboard))
+        return SELECT_CHECKIN
+
+    return SELECT_CHECKOUT
+
+async def guest_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """طلب معلومات النزيل"""
+    if "guest_name" not in context.user_data:
+        context.user_data["guest_name"] = update.message.text
+        await update.message.reply_text("📱 رقم الهاتف:")
+        return GUEST_INFO
+
+    if "guest_phone" not in context.user_data:
+        context.user_data["guest_phone"] = update.message.text
+        await update.message.reply_text("📧 البريد الإلكتروني (اختياري):")
+        return GUEST_INFO
+
+    # تم جمع كل المعلومات
+    context.user_data["guest_email"] = update.message.text or "غير محدد"
+
+    # عرض ملخص الحجز
+    room = get_room_by_id(context.user_data["room_type"])
+    checkin = datetime.strptime(context.user_data["checkin_date"], "%Y-%m-%d")
+    checkout = datetime.strptime(context.user_data["checkout_date"], "%Y-%m-%d")
+
+    text = f"""📋 *ملخص الحجز*
+
+━━━━━━━━━━━━━━━━━━━━━━
+
+🏨 الغرفة: {context.user_data['room_name']}
+📅 الوصول: {checkin.strftime('%d/%m/%Y')}
+📅 المغادرة: {checkout.strftime('%d/%m/%Y')}
+🌙 المدة: {context.user_data['nights']} ليالي
+
+👤 النزيل: {context.user_data['guest_name']}
+📱 الهاتف: {context.user_data['guest_phone']}
+📧 البريد: {context.user_data['guest_email']}
+
+━━━━━━━━━━━━━━━━━━━━━━
+
+💰 *السعر الإجمالي: {context.user_data['total_price']:,} ج.م*
 
 ━━━━━━━━━━━━━━━━━━━━━━
 
 ✨ *خدمات إضافية (اختياري):*
-
 """
 
-        # أزرار الخدمات الإضافية
-        keyboard = []
-        row = []
-        for i, (service_id, service) in enumerate(EXTRA_SERVICES.items()):
-            label = f"{service['name']} +{service['price']} ج.م"
-            row.append(InlineKeyboardButton(label, callback_data=f"extra_{service_id}"))
-            if len(row) == 2:
-                keyboard.append(row)
-                row = []
+    await update.message.reply_text(text, parse_mode="Markdown",
+                                   reply_markup=get_services_buttons())
+    return EXTRA_SERVICES
 
-        if row:
-            keyboard.append(row)
-
-        keyboard.append([InlineKeyboardButton("➡️ التالي", callback_data="next_services")])
-        keyboard.append([InlineKeyboardButton("📋 تأكيد الحجز", callback_data="confirm")])
-
-        await update.message.reply_text(summary, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(keyboard))
-
-        context.user_data["extra_services"] = []
-        return EXTRA_SERVICES_SELECT
-
-    except ValueError:
-        await update.message.reply_text("⚠️ أدخل رقماً فقط!")
-        return GUESTS_COUNT
-
-async def extra_services_select(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def extra_services(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """اختيار خدمات إضافية"""
     query = update.callback_query
 
-    if query.data.startswith("extra_"):
-        service_id = query.data.replace("extra_", "")
-        if service_id not in context.user_data["extra_services"]:
-            context.user_data["extra_services"].append(service_id)
+    if query.data == "next":
+        # عرض صفحة التأكيد
+        return await show_confirmation(update, context)
 
-        from data.rooms import EXTRA_SERVICES
-        services_text = "✅ الخدمات المختارة:\n"
-        total = 0
-        for sid in context.user_data["extra_services"]:
+    if query.data.startswith("service_"):
+        service_id = query.data.replace("service_", "")
+
+        if "services" not in context.user_data:
+            context.user_data["services"] = []
+
+        if service_id in context.user_data["services"]:
+            context.user_data["services"].remove(service_id)
+        else:
+            context.user_data["services"].append(service_id)
+
+        # حساب السعر الجديد
+        services_total = sum(EXTRA_SERVICES.get(s, {}).get("price", 0)
+                           for s in context.user_data.get("services", []))
+        total = context.user_data["total_price"] + services_total
+
+        text = f"✅ *الخدمات المختارة:*\n\n"
+        for sid in context.user_data.get("services", []):
             svc = EXTRA_SERVICES.get(sid)
             if svc:
-                services_text += f"   • {svc['name']}: {svc['price']} ج.م\n"
-                total += svc["price"]
+                text += f"• {svc['name']}: {svc['price']} ج.م\n"
 
-        # حساب السعر الكلي
-        nights = context.user_data["nights"]
-        room_id = context.user_data["room_type"]
-        room = get_room_by_id(room_id)
-        base_total = room["base_price"] * nights
+        text += f"\n💰 السعر الكلي: *{total:,} ج.م*"
 
-        services_text += f"\n💰 الإجمالي: {base_total + total:,} ج.م"
+        keyboard = [[InlineKeyboardButton("➡️ التالي", callback_data="next")]]
+        await query.edit_message_text(text, parse_mode="Markdown",
+                                     reply_markup=InlineKeyboardMarkup(keyboard))
+        return EXTRA_SERVICES
 
-        await query.edit_message_text(
-            services_text + "\n\nاضغط 'التالي' للمتابعة",
-            parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("➡️ التالي", callback_data="next_services")]
-            ])
-        )
-        return EXTRA_SERVICES_SELECT
+    return EXTRA_SERVICES
 
-    if query.data == "next_services" or query.data == "confirm":
+async def show_confirmation(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """عرض صفحة التأكيد"""
+    query = update.callback_query
+
+    room = get_room_by_id(context.user_data["room_type"])
+    checkin = datetime.strptime(context.user_data["checkin_date"], "%Y-%m-%d")
+    checkout = datetime.strptime(context.user_data["checkout_date"], "%Y-%m-%d")
+
+    services_total = sum(EXTRA_SERVICES.get(s, {}).get("price", 0)
+                       for s in context.user_data.get("services", []))
+    total = context.user_data["total_price"] + services_total
+
+    text = f"""📋 *تأكيد الحجز*
+
+━━━━━━━━━━━━━━━━━━━━━━
+
+🏨 الغرفة: {context.user_data['room_name']}
+📅 الوصول: {checkin.strftime('%d/%m/%Y')}
+📅 المغادرة: {checkout.strftime('%d/%m/%Y')}
+🌙 المدة: {context.user_data['nights']} ليالي
+
+👤 النزيل: {context.user_data['guest_name']}
+📱 الهاتف: {context.user_data['guest_phone']}
+
+━━━━━━━━━━━━━━━━━━━━━━
+
+💰 *تفاصيل السعر:*
+   الغرفة ({context.user_data['nights']} ليالي): {context.user_data['total_price']:,} ج.م"""
+
+    if context.user_data.get("services"):
+        text += "\n   📌 الخدمات:"
+        for sid in context.user_data["services"]:
+            svc = EXTRA_SERVICES.get(sid)
+            if svc:
+                text += f"\n   • {svc['name']}: {svc['price']} ج.م"
+
+    text += f"""
+
+━━━━━━━━━━━━━━━━━━━━━━
+
+💵 *الإجمالي: {total:,} ج.م*
+
+━━━━━━━━━━━━━━━━━━━━━━
+
+✅ اضغط 'تأكيد الحجز' لإتمام العملية
+"""
+
+    keyboard = [
+        [InlineKeyboardButton("✅ تأكيد الحجز", callback_data="final_confirm")],
+        [InlineKeyboardButton("❌ إلغاء", callback_data="cancel")]
+    ]
+
+    if query:
+        await query.edit_message_text(text, parse_mode="Markdown",
+                                     reply_markup=InlineKeyboardMarkup(keyboard))
+    else:
+        await update.message.reply_text(text, parse_mode="Markdown",
+                                       reply_markup=InlineKeyboardMarkup(keyboard))
+
+    return CONFIRM
+
+async def confirm_booking(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """تأكيد الحجز النهائي"""
+    query = update.callback_query
+
+    if query.data == "cancel":
+        await query.edit_message_text("❌ تم إلغاء الحجز")
+        return ConversationHandler.END
+
+    if query.data == "final_confirm":
         # إنشاء الحجز
-        nights = context.user_data["nights"]
-        room_id = context.user_data["room_type"]
-
-        from data.rooms import EXTRA_SERVICES
-        services_price = sum(EXTRA_SERVICES.get(s, {}).get("price", 0) for s in context.user_data.get("extra_services", []))
-
-        base_price = get_room_by_id(room_id)["base_price"] * nights
-        total_price = base_price + services_price
-
         booking = create_booking(
-            room_type=room_id,
+            room_type=context.user_data["room_type"],
             guest_name=context.user_data["guest_name"],
             guest_phone=context.user_data["guest_phone"],
             guest_email=context.user_data["guest_email"],
             checkin_date=context.user_data["checkin_date"],
             checkout_date=context.user_data["checkout_date"],
-            guests_count=context.user_data["guests_count"],
-            extra_services=context.user_data.get("extra_services", [])
+            guests_count=1,
+            extra_services=context.user_data.get("services", [])
         )
 
-        # عرض تأكيد الحجز
-        confirmation = format_confirmation_message(booking)
-        await query.edit_message_text(confirmation, parse_mode="Markdown")
+        if booking:
+            confirmation = format_confirmation_message(booking)
+            await query.edit_message_text(confirmation, parse_mode="Markdown")
+        else:
+            await query.edit_message_text("⚠️ حدث خطأ! حاول مرة أخرى")
 
         return ConversationHandler.END
 
-    await query.edit_message_text("⚠️ حدث خطأ")
-    return ConversationHandler.END
-
-# ============ تأكيد الحجز ============
-async def confirm_booking_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """تأكيد حجز"""
-    if not context.args:
-        await update.message.reply_text("📋 *أدخل رقم الحجز:*\n\n/mycancel [رقم الحجز]")
-        return
-
-    booking_id = context.args[0]
-    booking = get_booking(booking_id)
-
-    if booking:
-        confirm_booking(booking_id)
-        await update.message.reply_text(
-            f"✅ *تم تأكيد الحجز!* `{booking_id}`",
-            parse_mode="Markdown"
-        )
-    else:
-        await update.message.reply_text("⚠️ الحجز غير موجود!")
-
-# ============ إلغاء الحجز ============
-async def cancel_booking_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """إلغاء حجز"""
-    if not context.args:
-        await update.message.reply_text("📋 *أدخل رقم الحجز:*\n\n/mycancel [رقم الحجز]")
-        return
-
-    booking_id = context.args[0]
-    booking = get_booking(booking_id)
-
-    if booking:
-        cancel_booking(booking_id)
-        await update.message.reply_text(
-            f"❌ *تم إلغاء الحجز!* `{booking_id}`",
-            parse_mode="Markdown"
-        )
-    else:
-        await update.message.reply_text("⚠️ الحجز غير موجود!")
+    return CONFIRM
 
 # ============ تقرير الحجوزات ============
 async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """تقرير الحجوزات (للمدير فقط)"""
+    """تقرير الحجوزات"""
     user_id = update.effective_user.id
 
-    # التحقق من صلاحية المدير
-    if user_id not in ADMIN_IDS:
+    if ADMIN_IDS and user_id not in ADMIN_IDS:
         await update.message.reply_text("⛔ عذراً! هذا الأمر للمالك فقط.")
         return
 
@@ -502,9 +539,8 @@ async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ============ تشغيل البوت ============
 def main():
     """الدالة الرئيسية"""
-
     print("="*50)
-    print("🏨 بوت إدارة الفندق")
+    print("🏨 بوت إدارة الفندق v2.0")
     print("="*50)
 
     app = Application.builder().token(BOT_TOKEN).build()
@@ -514,36 +550,25 @@ def main():
         entry_points=[CommandHandler("book", book_command)],
         states={
             SELECT_ROOM: [CallbackQueryHandler(select_room)],
-            GUEST_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, guest_name)],
-            GUEST_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, guest_phone)],
-            GUEST_EMAIL: [MessageHandler(filters.TEXT & ~filters.COMMAND, guest_email)],
-            CHECKIN_DATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, checkin_date)],
-            CHECKOUT_DATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, checkout_date)],
-            GUESTS_COUNT: [MessageHandler(filters.TEXT & ~filters.COMMAND, guests_count)],
-            EXTRA_SERVICES_SELECT: [CallbackQueryHandler(extra_services_select)],
+            SELECT_CHECKIN: [CallbackQueryHandler(select_checkin)],
+            SELECT_CHECKOUT: [CallbackQueryHandler(select_checkout)],
+            GUEST_INFO: [MessageHandler(filters.TEXT & ~filters.COMMAND, guest_info)],
+            EXTRA_SERVICES: [CallbackQueryHandler(extra_services)],
+            CONFIRM: [CallbackQueryHandler(confirm_booking)],
         },
         fallbacks=[CommandHandler("cancel", lambda u, c: ConversationHandler.END)],
     )
 
-    # إضافة الأوامر
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("rooms", rooms_command))
     app.add_handler(CommandHandler("info", info_command))
     app.add_handler(CommandHandler("breakfast", breakfast_command))
     app.add_handler(CommandHandler("arrival", arrival_command))
-    app.add_handler(CommandHandler("confirm", confirm_booking_command))
-    app.add_handler(CommandHandler("cancel", cancel_booking_command))
     app.add_handler(CommandHandler("report", report_command))
-
-    # معالج الحجز
     app.add_handler(book_conv)
 
     print("✅ البوت يعمل الآن!")
-    print("📱 افتح تليجرام وتفاعل مع البوت")
-    print("🛑 اضغط Ctrl+C لإيقاف البوت")
-    print("="*50)
-
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
