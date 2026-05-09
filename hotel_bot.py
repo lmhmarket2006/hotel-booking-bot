@@ -206,6 +206,7 @@ async def arrival_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def select_room(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """اختيار نوع الغرفة"""
     query = update.callback_query
+    await query.answer()  # تأكيد الضغط على الزر
 
     if query.data == "cancel":
         await query.edit_message_text("❌ تم إلغاء الحجز")
@@ -256,6 +257,7 @@ async def select_room(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def select_checkin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """اختيار تاريخ الوصول"""
     query = update.callback_query
+    await query.answer()
 
     if query.data == "next_dates" or query.data == "next":
         # عرض اختيار تاريخ الوصول
@@ -299,6 +301,7 @@ async def select_checkin(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def select_checkout(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """اختيار تاريخ المغادرة"""
     query = update.callback_query
+    await query.answer()
 
     if query.data.startswith("date_"):
         checkout_date = query.data.replace("date_", "")
@@ -396,6 +399,7 @@ async def guest_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def extra_services(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """اختيار خدمات إضافية"""
     query = update.callback_query
+    await query.answer()
 
     if query.data == "next":
         # عرض صفحة التأكيد
@@ -496,6 +500,7 @@ async def show_confirmation(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def confirm_booking(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """تأكيد الحجز النهائي"""
     query = update.callback_query
+    await query.answer()
 
     if query.data == "cancel":
         await query.edit_message_text("❌ تم إلغاء الحجز")
